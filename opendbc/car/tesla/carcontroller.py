@@ -1,3 +1,5 @@
+from typing import cast
+
 import numpy as np
 from opendbc.can import CANPacker
 from opendbc.car import Bus
@@ -69,7 +71,7 @@ class CarController(CarControllerBase, CoopSteeringCarController):
         accel = float(np.clip(actuators.accel, CarControllerParams.ACCEL_MIN, CarControllerParams.ACCEL_MAX))
         cntr = (self.frame // 4) % 8
         if self.CP.carFingerprint in LEGACY_CARS:
-          can_sends.append(self.tesla_can.create_longitudinal_command(state, accel, cntr, CS.out.vEgo, CC.longActive, CS.out.gasPressed))
+          can_sends.append(cast(TeslaCANRaven, self.tesla_can).create_longitudinal_command(state, accel, cntr, CS.out.vEgo, CC.longActive, CS.out.gasPressed))
         else:
           can_sends.append(self.tesla_can.create_longitudinal_command(state, accel, cntr, CS.out.vEgo, CC.longActive))
 
@@ -78,7 +80,7 @@ class CarController(CarControllerBase, CoopSteeringCarController):
       if CC.cruiseControl.cancel:
         cntr = (CS.das_control["DAS_controlCounter"] + 1) % 8
         if self.CP.carFingerprint in LEGACY_CARS:
-          can_sends.append(self.tesla_can.create_longitudinal_command(13, 0, cntr, CS.out.vEgo, False, CS.out.gasPressed))
+          can_sends.append(cast(TeslaCANRaven, self.tesla_can).create_longitudinal_command(13, 0, cntr, CS.out.vEgo, False, CS.out.gasPressed))
         else:
           can_sends.append(self.tesla_can.create_longitudinal_command(13, 0, cntr, CS.out.vEgo, False))
 

@@ -57,9 +57,6 @@ class TestTeslaLegacyHW1Safety(common.CarSafetyTest, common.AngleSteeringSafetyT
   STEER_ANGLE_MAX = 360  # deg
   DEG_TO_CAN = 10
   # Tesla uses get_max_angle_delta_vm and get_max_angle_vm; lateral limits are tested below
-  ANGLE_RATE_BP = None
-  ANGLE_RATE_UP = None
-  ANGLE_RATE_DOWN = None
   LATERAL_FREQUENCY = 50  # Hz
 
   # Long control limits
