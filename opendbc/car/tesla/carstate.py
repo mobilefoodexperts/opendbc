@@ -163,7 +163,8 @@ class CarState(CarStateBase, CarStateExt):
     ret.gasPressed = cp_pt.vl["DI_torque1"]["DI_pedalPos"] > 0
 
     # Brake pedal
-    ret.brakePressed = cp_chassis.vl["BrakeMessage"]["driverBrakeStatus"] == 2
+    # same rule as the panda (tesla_legacy.h): only NOT_APPLIED (1) is released; APPLIED and undefined/SNA (0, 3) are pressed
+    ret.brakePressed = cp_chassis.vl["BrakeMessage"]["driverBrakeStatus"] != 1
 
     # Steering wheel
     if self.CP.carFingerprint == CAR.TESLA_MODEL_S_HW3:

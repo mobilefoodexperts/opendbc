@@ -122,7 +122,8 @@ class TestTeslaLegacyHW1Safety(common.CarSafetyTest, common.AngleSteeringSafetyT
 
   def test_cruise_states(self):
     # DI_cruiseState: ENABLED, STANDSTILL, OVERRIDE, PRE_FAULT and PRE_CANCEL count as engaged
-    for state in range(8):
+    # DI_cruiseState is 4 bits: the undefined values 8-15 never count as engaged
+    for state in range(16):
       self.safety.set_controls_allowed(False)
       self._rx(self.packer.make_can_msg_safety("DI_state", 0, {"DI_cruiseState": CRUISE_OFF}))
       self._rx(self.packer.make_can_msg_safety("DI_state", 0, {"DI_cruiseState": state}))
@@ -419,6 +420,17 @@ class TestTeslaLegacyIgnition(common.SafetyTestBase):
         self.assertTrue(self.safety.get_ignition_can())
         self.safety.ignition_can_hook(self._gtw_status((i + 2) % 16, 0, bus))
         self.assertFalse(self.safety.get_ignition_can())
+
+  def test_gtw_status_both_buses(self):
+    # GTW_status on bus 0 and bus 1 with independent counters: each bus is tracked on its own
+    self.safety.init_tests()
+    for i in range(4):
+      drive = i >= 1
+      self.safety.ignition_can_hook(self._gtw_status(i, int(drive), 0))
+      self.safety.ignition_can_hook(self._gtw_status((i + 7) % 16, int(drive), 1))
+      self.assertEqual(drive, self.safety.get_ignition_can())
+    self.safety.ignition_can_hook(self._gtw_status(4, 0, 0))
+    self.assertFalse(self.safety.get_ignition_can())
 
   def test_gtw_status_wrong_counter(self):
     self.safety.init_tests()
