@@ -39,7 +39,7 @@ class CarController(CarControllerBase, CoopSteeringCarController):
       self.VM = VehicleModel(CarInterface.get_non_essential_params("TESLA_MODEL_S_HW3"))
 
   def update(self, CC, CC_SP, CS, now_nanos):
-    CoopSteeringCarController.update(self, self.CP_SP)
+    CoopSteeringCarController.update_coop_steering(self, self.CP_SP)
     actuators = CC.actuators
     can_sends = []
 

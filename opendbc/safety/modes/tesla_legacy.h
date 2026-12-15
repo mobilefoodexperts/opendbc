@@ -275,7 +275,7 @@ static safety_config tesla_legacy_init(uint16_t param) {
   return ret;
 }
 
-const safety_hooks tesla_legacy_hooks = {
+static const safety_hooks tesla_legacy_hooks = {
   .init = tesla_legacy_init,
   .rx = tesla_legacy_rx_hook,
   .tx = tesla_legacy_tx_hook,

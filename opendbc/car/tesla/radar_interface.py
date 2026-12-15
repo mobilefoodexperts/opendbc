@@ -44,8 +44,6 @@ def get_radar_can_parser(CP):
 class RadarInterface(RadarInterfaceBase):
   def __init__(self, CP, CP_SP):
     super().__init__(CP, CP_SP)
-    self.updated_messages = set()
-
     self.bosch_radar = _is_bosch_radar(CP)
     self.continental_radar = not self.bosch_radar and not CP.radarUnavailable
 
@@ -56,51 +54,37 @@ class RadarInterface(RadarInterfaceBase):
       self.trigger_msg = RADAR_START_ADDR + RADAR_MSG_COUNT - 1
       self.num_points = RADAR_MSG_COUNT // 2
 
-    self.radar_off_can = CP.radarUnavailable
-    self.rcp = get_radar_can_parser(CP)
+    self.rcp = None if CP.radarUnavailable else get_radar_can_parser(CP)
     self.last_radar_data: structs.RadarData | None = None
 
   def update(self, can_strings):
-    if self.radar_off_can or self.rcp is None:
-      return super().update(None)
-
-    vls = self.rcp.update(can_strings)
-    self.updated_messages.update(vls)
-
-    if self.trigger_msg not in self.updated_messages:
-      # Bosch trigger is 8 Hz, below the 20 Hz liveTracks service freq.
-      if self.bosch_radar:
+    rr = super().update(can_strings)
+    # Bosch trigger is 8 Hz, below the 20 Hz liveTracks service freq: repeat the last frame in between.
+    if self.bosch_radar and self.rcp is not None:
+      if rr is None:
         return self.last_radar_data
-      return None
-
-    rr = self._update(self.updated_messages)
-    self.updated_messages.clear()
-    self.last_radar_data = rr
-
+      self.last_radar_data = rr
     return rr
 
-  def _update(self, updated_messages):
+  def _update(self, rcp, updated_messages):
     ret = structs.RadarData()
-    if self.rcp is None:
-      return ret
-
-    if not self.rcp.can_valid:
+    if not rcp.can_valid:
       ret.errors.canError = True
 
     if self.continental_radar:
-      radar_status = self.rcp.vl['RadarStatus']
+      radar_status = rcp.vl['RadarStatus']
       if radar_status['shortTermUnavailable']:
         ret.errors.radarUnavailableTemporary = True
       if radar_status['sensorBlocked'] or radar_status['vehDynamicsError']:
         ret.errors.radarFault = True
     elif self.bosch_radar:
-      radar_status = self.rcp.vl['TeslaRadarSguInfo']
+      radar_status = rcp.vl['TeslaRadarSguInfo']
       if radar_status['RADC_HWFail']:
         ret.errors.radarFault = True
 
     for i in range(self.num_points):
-      msg_a = self.rcp.vl[f'RadarPoint{i}_A']
-      msg_b = self.rcp.vl[f'RadarPoint{i}_B']
+      msg_a = rcp.vl[f'RadarPoint{i}_A']
+      msg_b = rcp.vl[f'RadarPoint{i}_B']
 
       # Make sure msg A and B are together
       if msg_a['Index'] != msg_b['Index2']:
