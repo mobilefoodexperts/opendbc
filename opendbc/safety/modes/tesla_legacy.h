@@ -37,7 +37,8 @@ static void tesla_legacy_rx_hook(const CANPacket_t *msg) {
 
   if (((safety_setup.tesla_legacy_external_panda) && (msg->bus == 0U) && (msg->addr == 0x1f8U)) ||
      ((!safety_setup.tesla_legacy_external_panda) && (msg->bus == safety_setup.tesla_legacy_chassis_bus) && (msg->addr == 0x20aU))) {
-    safety.brake_pressed = (((msg->data[0] & 0x0CU) >> 2) != 1U);
+    // driverBrakeStatus: only NOT_APPLIED (1) is released; APPLIED and undefined/SNA (0, 3) count as pressed
+    safety.brake_pressed = ((msg->data[0] >> 2) & 0x03U) != 1U;
   }
 
   // Cruise

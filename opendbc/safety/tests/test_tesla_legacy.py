@@ -118,6 +118,23 @@ class TestTeslaLegacyHW1Safety(common.CarSafetyTest, common.AngleSteeringSafetyT
     # For common.LongitudinalAccelSafetyTest
     return self._long_control_msg(10, accel_limits=(accel, max(accel, 0)))
 
+  # ***** cruise and brake states *****
+
+  def test_cruise_states(self):
+    # DI_cruiseState: ENABLED, STANDSTILL, OVERRIDE, PRE_FAULT and PRE_CANCEL count as engaged
+    for state in range(8):
+      self.safety.set_controls_allowed(False)
+      self._rx(self.packer.make_can_msg_safety("DI_state", 0, {"DI_cruiseState": CRUISE_OFF}))
+      self._rx(self.packer.make_can_msg_safety("DI_state", 0, {"DI_cruiseState": state}))
+      self.assertEqual(state in (2, 3, 4, 6, 7), self.safety.get_controls_allowed(), f"{state=}")
+      self.assertEqual(state != CRUISE_STANDSTILL, self.safety.get_vehicle_moving(), f"{state=}")
+
+  def test_brake_status(self):
+    # driverBrakeStatus: only NOT_APPLIED (1) is released; APPLIED and undefined/SNA (0, 3) count as pressed
+    for status in range(4):
+      self._rx(self.packer.make_can_msg_safety("BrakeMessage", 0, {"driverBrakeStatus": status}))
+      self.assertEqual(status != BRAKE_NOT_APPLIED, self.safety.get_brake_pressed_prev(), f"{status=}")
+
   # ***** lateral *****
 
   def test_steering_wheel_disengage(self):
@@ -153,6 +170,11 @@ class TestTeslaLegacyHW1Safety(common.CarSafetyTest, common.AngleSteeringSafetyT
     self.assertTrue(self._tx(no_lkas_msg))
 
     # stock system sends LKAS -> forwarding, and OP is not allowed to TX
+    self.assertTrue(self._rx(lkas_msg_cam))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, lkas_msg_cam.addr))
+    self.assertFalse(self._tx(no_lkas_msg))
+
+    # stock LKAS held on: still forwarded, OP still not allowed to TX
     self.assertTrue(self._rx(lkas_msg_cam))
     self.assertEqual(0, self.safety.safety_fwd_hook(2, lkas_msg_cam.addr))
     self.assertFalse(self._tx(no_lkas_msg))
@@ -260,6 +282,8 @@ class TestTeslaLegacyHW1Safety(common.CarSafetyTest, common.AngleSteeringSafetyT
     self.assertFalse(self._tx(self._long_control_msg(10, accel_limits=(-1.1, -0.6))))
     self.assertFalse(self._tx(self._long_control_msg(0, accel_limits=(-0.6, -1.1))))
     self.assertFalse(self._tx(self._long_control_msg(0, accel_limits=(-0.1, -0.1))))
+    # only both limits negative is blocked: a negative max with a positive min is not a reverse request
+    self.assertTrue(self._tx(self._long_control_msg(10, accel_limits=(0.5, -0.5))))
 
 
 class TestTeslaLegacyHW2Safety(common.SafetyTestBase):
@@ -298,11 +322,30 @@ class TestTeslaLegacyHW2Safety(common.SafetyTestBase):
     self.assertTrue(self._rx(self._pcm_status_msg(False)))
     self.assertFalse(self.safety.get_controls_allowed())
 
+  def test_stock_lkas_passthrough(self):
+    # stock LANE_KEEP_ASSIST from the camera is forwarded while openpilot isn't engaged
+    lkas_msg_cam = self.packer.make_can_msg_safety("DAS_steeringControl", 2, {"DAS_steeringControlType": STEER_CONTROL_LKA})
+    no_lkas_msg_cam = self.packer.make_can_msg_safety("DAS_steeringControl", 2, {"DAS_steeringControlType": STEER_CONTROL_NONE})
+    self.assertTrue(self._rx(no_lkas_msg_cam))
+    self.assertEqual(-1, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+    self.assertTrue(self._rx(lkas_msg_cam))
+    self.assertEqual(0, self.safety.safety_fwd_hook(2, MSG_DAS_steeringControl))
+
+  def test_no_steering_when_disabled(self):
+    self.safety.set_controls_allowed(False)
+    msg = self.packer.make_can_msg_safety("DAS_steeringControl", 0, {"DAS_steeringControlType": STEER_CONTROL_ANGLE})
+    self.assertFalse(self._tx(msg))
+
   def test_no_long_control(self):
     # HW2 has no DAS_control in its TX list
     self.safety.set_controls_allowed(True)
     msg = CANPackerSafety("tesla_can").make_can_msg_safety("DAS_control", 0, {"DAS_setSpeed": 10})
     self.assertFalse(self._tx(msg))
+
+
+class TestTeslaLegacyNoFlagsSafety(TestTeslaLegacyHW2Safety):
+  # no hardware flag: the HW2 setup
+  SAFETY_PARAM = 0
 
 
 class TestTeslaLegacyHW3Safety(TestTeslaLegacyHW2Safety):
