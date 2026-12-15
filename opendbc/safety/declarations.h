@@ -349,6 +349,11 @@ typedef struct {
   bool tesla_autopark;
   bool tesla_autopark_prev;
 
+  // Tesla Model S/X HW1-3 (tesla_legacy, fork)
+  bool tesla_legacy_stock_aeb;
+  bool tesla_legacy_stock_lkas;       // only rising edges while controls are not allowed
+  bool tesla_legacy_stock_lkas_prev;
+
   bool volkswagen_set_button_prev;
   bool volkswagen_resume_button_prev;
   bool volkswagen_brake_pedal_switch;
@@ -431,6 +436,13 @@ typedef struct {
 
   bool tesla_fsd_14;
   uint8_t tesla_mads_screen_button_fingers;  // touch points for a MADS button press, 0 = disabled
+
+  // Tesla Model S/X HW1-3 (tesla_legacy, fork)
+  bool tesla_legacy_external_panda;
+  bool tesla_legacy_hw1;
+  uint32_t tesla_legacy_chassis_bus;
+  uint32_t tesla_legacy_das_control_msg;
+  uint32_t tesla_legacy_di_torque1_msg;
 } SafetySetup;
 
 typedef struct {
