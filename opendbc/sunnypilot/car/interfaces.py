@@ -97,11 +97,11 @@ BSM_FLAGS = {
 
 def has_bsm(CP: structs.CarParams, CP_SP: structs.CarParamsSP | None) -> bool:
   if CP.brand == "tesla":
-    # legacy Model S/X (HW1-3): only BSM_CARS fill left/rightBlindspot (from the parking sensors). On the others
-    # they stay False, so claiming blind-spot monitoring would read every lane as clear
+    # legacy Model S/X (HW1-3): only BSM_PROVEN_CARS have a left/rightBlindspot (from the parking sensors) checked
+    # against real traffic. Claiming it for the others could read an occupied lane as clear
     from opendbc.car.tesla.values import LEGACY_CARS
-    from opendbc.sunnypilot.car.tesla.carstate_ext import BSM_CARS
-    return CP.carFingerprint not in LEGACY_CARS or CP.carFingerprint in BSM_CARS
+    from opendbc.sunnypilot.car.tesla.carstate_ext import BSM_PROVEN_CARS
+    return CP.carFingerprint not in LEGACY_CARS or CP.carFingerprint in BSM_PROVEN_CARS
   if CP.brand == "rivian":
     return CP_SP is not None and bool(CP_SP.flags & RivianFlagsSP.LONGITUDINAL_HARNESS_UPGRADE)
   if CP.brand == "toyota" and CP_SP is not None and bool(CP_SP.flags & ToyotaFlagsSP.ENHANCED_BSM):
