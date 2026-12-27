@@ -3,7 +3,8 @@ import unittest
 from opendbc.can import CANPacker
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.tesla.interface import CarInterface
-from opendbc.car.tesla.values import CAR
+from opendbc.car.tesla.values import CAR, LEGACY_CARS
+from opendbc.sunnypilot.car.interfaces import has_bsm
 
 
 class TestTeslaLegacyCarState(unittest.TestCase):
@@ -28,6 +29,13 @@ class TestTeslaLegacyCarState(unittest.TestCase):
     for status in range(4):
       with self.subTest(status=status):
         self.assertEqual(status != 1, self._state("BrakeMessage", {"driverBrakeStatus": status}).brakePressed)
+
+  def test_blind_spots_only_claimed_where_read(self):
+    for car in LEGACY_CARS:
+      with self.subTest(car=car):
+        CP = CarInterface.get_non_essential_params(car)
+        self.assertEqual(car == CAR.TESLA_MODEL_S_HW1, has_bsm(CP, structs.CarParamsSP()))
+    self.assertTrue(has_bsm(CarInterface.get_non_essential_params(CAR.TESLA_MODEL_3), structs.CarParamsSP()))
 
 
 if __name__ == "__main__":
