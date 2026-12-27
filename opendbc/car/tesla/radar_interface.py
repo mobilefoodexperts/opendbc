@@ -58,13 +58,26 @@ class RadarInterface(RadarInterfaceBase):
     self.last_radar_data: structs.RadarData | None = None
 
   def update(self, can_strings):
-    ret = super().update(can_strings)
-    if self.rcp is not None and self.bosch_radar:
-      # Bosch trigger is 8 Hz, below the 20 Hz liveTracks service freq: repeat the last frame in between
-      if ret is None:
-        return self.last_radar_data
-      self.last_radar_data = ret
-    return ret
+    rr = super().update(can_strings)
+    if not self.bosch_radar or self.rcp is None:
+      return rr
+
+    if rr is not None:
+      self.last_radar_data = rr
+      return rr
+
+    # Bosch trigger is 8 Hz, below the 20 Hz liveTracks service freq: in between, publish at 20 Hz
+    # (every 5th 100 Hz frame). Repeat the last frame only while the radar is still on the bus;
+    # once its messages stop, report a CAN error instead of repeating stale tracks.
+    self.frame += 1
+    if self.frame % 5 != 0:
+      return None
+    if not self.rcp.can_valid:
+      self.last_radar_data = None
+      ret = structs.RadarData()
+      ret.errors.canError = True
+      return ret
+    return self.last_radar_data
 
   def _update(self, rcp, updated_messages):
     ret = structs.RadarData()

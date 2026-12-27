@@ -1,0 +1,34 @@
+import unittest
+
+from opendbc.can import CANPacker
+from opendbc.car import gen_empty_fingerprint, structs
+from opendbc.car.tesla.interface import CarInterface
+from opendbc.car.tesla.values import CAR
+
+
+class TestTeslaLegacyCarState(unittest.TestCase):
+  def _state(self, msg: str, values: dict):
+    CP = CarInterface.get_params(CAR.TESLA_MODEL_X_HW1, gen_empty_fingerprint(), [], True, False, False)
+    CP_SP = structs.CarParamsSP()
+    CI = CarInterface(CP, CP_SP)
+    packer = CANPacker("tesla_can")
+    for i in range(1, 5):
+      CS, _ = CI.update([(int(i * 1e7), [packer.make_can_msg(msg, 0, values)])])
+    return CS
+
+  def test_door_open(self):
+    # the parser upper-cases DBC value names, so the DBC's "open" is compared as "OPEN"
+    for door in ("DOOR_STATE_FL", "DOOR_STATE_FR", "DOOR_STATE_RL", "DOOR_STATE_RR", "DOOR_STATE_FrontTrunk", "BOOT_STATE"):
+      with self.subTest(door=door):
+        self.assertTrue(self._state("GTW_carState", {door: 1}).doorOpen)
+    self.assertFalse(self._state("GTW_carState", {}).doorOpen)
+
+  def test_brake_matches_panda(self):
+    # tesla_legacy.h: only NOT_APPLIED (1) counts as released
+    for status in range(4):
+      with self.subTest(status=status):
+        self.assertEqual(status != 1, self._state("BrakeMessage", {"driverBrakeStatus": status}).brakePressed)
+
+
+if __name__ == "__main__":
+  unittest.main()
