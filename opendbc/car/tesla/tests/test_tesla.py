@@ -843,14 +843,14 @@ class TestTurnSignal(unittest.TestCase):
     self.relay = TurnSignalRelay(self.packer)
     self.ts = 0
 
-  def _cs(self, new=True, request=0, standstill=False, stock_lkas=False, autopark=False):
+  def _cs(self, new=True, request=0, gear="drive", v=5., stock_lkas=False, autopark=False):
     parser = CANParser("tesla_can", [("DAS_bodyControls", 2)], 2)
     dat = bytearray.fromhex(self.REAL)
     dat[1] |= request
     parser.update([(1, [(0x3E9, bytes(dat), 2)])])
     self.ts += new
     return SimpleNamespace(body_controls=dict(parser.vl["DAS_bodyControls"]), body_controls_ts=self.ts, autopark=autopark,
-                           out=SimpleNamespace(standstill=standstill, stockLkas=stock_lkas))
+                           out=SimpleNamespace(gearShifter=getattr(CarState.GearShifter, gear), vEgoRaw=v, stockLkas=stock_lkas))
 
   def test_only_the_request_changes(self):
     for direction, expected in ((1, "ff05c61400005000"), (2, "ff06c61400005000")):
@@ -870,11 +870,12 @@ class TestTurnSignal(unittest.TestCase):
     self.assertEqual([], self.relay.update(self._cs(), 2, False))  # not steering
     self.assertEqual([], self.relay.update(self._cs(), 0, True))
     for request in (3, 10, 13, -1):
-      self.assertEqual([], self.relay.update(self._cs(standstill=True), request, True))
+      self.assertEqual([], self.relay.update(self._cs(gear="park", v=0.), request, True))
 
-  def test_parked_test_only_standing(self):
-    self.assertEqual(1, len(self.relay.update(self._cs(standstill=True), TEST + 1, False)))
-    self.assertEqual([], self.relay.update(self._cs(standstill=False), TEST + 1, True))
+  def test_parked_test_only_in_park(self):
+    self.assertEqual(1, len(self.relay.update(self._cs(gear="park", v=0.), TEST + 1, False)))
+    for gear, v in (("drive", 0.), ("reverse", 0.), ("neutral", 0.), ("park", 1.)):
+      self.assertEqual([], self.relay.update(self._cs(gear=gear, v=v), TEST + 1, True))
 
   def test_not_forever(self):
     self.assertEqual(50, sum(len(self.relay.update(self._cs(), 2, True)) for _ in range(80)))
@@ -894,10 +895,13 @@ class TestTurnSignal(unittest.TestCase):
       CP_SP.flags |= flags
       CI = CarInterface(CP, CP_SP)
       self.assertEqual(expected, CI.CC.turn_signal is not None)
-      CI.update([(1_000_000_000, [(0x3E9, bytes.fromhex(self.REAL), 2)])])
+      gear = self.packer.make_can_msg("DI_torque2", 0, {"DI_gear": 1})  # P
+      for i in range(3):
+        CI.update([(1_000_000_000 + i * 10_000_000, [(0x3E9, bytes.fromhex(self.REAL), 2), gear])])
+      self.assertEqual(CarState.GearShifter.park, CI.CS.out.gearShifter)
       cc_sp = structs.CarControlSP(params=[structs.CarControlSP.Param(key="TurnSignal", value=b"12")])
       sent = [m for m in CI.apply(structs.CarControl().as_reader(), cc_sp, 1_000_000_000)[1] if m[0] == 0x3E9]
-      self.assertEqual(expected and CI.CS.out.standstill, len(sent) == 1)
+      self.assertEqual(int(expected), len(sent))
 
 
 class TestSteerHandover(unittest.TestCase):

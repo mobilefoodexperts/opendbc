@@ -12,6 +12,7 @@ wants it, the real frames go through again and ask for none. tesla_legacy.h refu
 Whether a car with HW1 listens to it is not known yet: that is what the parked test in PitStop is for. The idea comes from
 BogGyver's Tesla fork, khiles/GF and CarrotPilot, which do it on other Teslas.
 """
+from opendbc.car import structs
 from opendbc.car.can_definitions import CanData
 from opendbc.car.tesla.values import CANBUS
 
@@ -20,6 +21,7 @@ PARAM = "TurnSignal"  # in CarControlSP.params: 0 none, 1 left, 2 right, plus TE
 NONE, LEFT, RIGHT = 0, 1, 2
 TEST = 10
 REASON = 6  # DAS_ACTIVE_COMMANDED_LANE_CHANGE
+STOPPED_BELOW_MS = 0.1
 MAX_COPIES = 50  # 25 s without a pause, inside the panda's limit
 
 
@@ -31,6 +33,11 @@ def request_from_params(params) -> int:
       except (TypeError, ValueError):
         return NONE
   return NONE
+
+
+def parked(CS) -> bool:
+  """In Park and stopped. carState.standstill is no use here: on HW1 it only says that cruise holds the car."""
+  return CS.gearShifter == structs.CarState.GearShifter.park and abs(CS.vEgoRaw) < STOPPED_BELOW_MS
 
 
 def body_controls_checksum(dat: bytes | bytearray) -> int:
@@ -57,7 +64,7 @@ class TurnSignalRelay:
 
     test = request in (TEST + LEFT, TEST + RIGHT)
     direction = request - TEST if test else request
-    allowed = CS.out.standstill if test else lat_active
+    allowed = parked(CS.out) if test else lat_active
     # the ECU's own request, and its own steering, always win
     if direction not in (LEFT, RIGHT) or not allowed or CS.out.stockLkas or CS.autopark or \
        int(CS.body_controls["DAS_turnIndicatorRequest"]) != NONE:
