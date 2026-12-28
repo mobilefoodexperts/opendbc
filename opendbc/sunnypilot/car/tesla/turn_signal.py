@@ -9,7 +9,8 @@ request for the turn signal, left at none in every log so far. While openpilot w
 message on itself: each real frame once, with left or right and "commanded lane change" as the reason. When it no longer
 wants it, the real frames go through again and ask for none. tesla_legacy.h refuses anything else on the panda side.
 
-Whether a car with HW1 listens to it is not known yet: that is what the parked test in PitStop is for. The idea comes from
+Whether a car with HW1 listens to it is not known yet: that is what the parked test in PitStop is for. The Model X does not say
+whether its lights blink (carState has the lever), so the driver has to look. The idea comes from
 BogGyver's Tesla fork, khiles/GF and CarrotPilot, which do it on other Teslas.
 """
 from opendbc.car import structs
