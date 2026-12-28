@@ -30,9 +30,9 @@ CAR_GPS_MAX_AGE_S = 3.  # both messages arrive at about 1Hz
 
 # Blind spots from the ultrasonic parking sensors (PARK_sdiFront/PARK_sdiRear, 25Hz, cm, 500 = nothing, 511 = off).
 # Only the side facing sensors keep reading at speed, these are the ones used.
-# Model X HW1: same frames, checksums and speed behavior in 2889 logged frames (Dec 2026), not yet compared with real
-# traffic. So its flags can block a lane change, but has_bsm() doesn't claim blind-spot monitoring for it.
-BSM_CARS = (CAR.TESLA_MODEL_S_HW1, CAR.TESLA_MODEL_X_HW1)
+# Not on the Model X HW1: same frames, but on two drives through a neighborhood (Dec 28, 2026) the right side read as occupied 60 and 62% of
+# the time with nobody there, and the left one took the turn command away in the middle of a left turn.
+BSM_CARS = (CAR.TESLA_MODEL_S_HW1,)
 BSM_PROVEN_CARS = (CAR.TESLA_MODEL_S_HW1,)
 BSM_SENSORS = {
   "left": (("PARK_sdiFront", "PARK_sdiFrontLeftCorner"), ("PARK_sdiRear", "PARK_sdiRearLeftCorner"),

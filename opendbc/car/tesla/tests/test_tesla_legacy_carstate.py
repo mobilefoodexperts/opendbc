@@ -37,10 +37,10 @@ class TestTeslaLegacyCarState(unittest.TestCase):
         self.assertEqual(car == CAR.TESLA_MODEL_S_HW1, has_bsm(CP, structs.CarParamsSP()))
     self.assertTrue(has_bsm(CarInterface.get_non_essential_params(CAR.TESLA_MODEL_3), structs.CarParamsSP()))
 
-  def test_model_x_blind_spot_flags(self):
+  def test_model_x_has_no_blind_spot_flags(self):
     CP = CarInterface.get_params(CAR.TESLA_MODEL_X_HW1, gen_empty_fingerprint(), [], True, False, False)
     packer = CANPacker("tesla_can")
-    for near, expected in ((None, (False, False)), ("PARK_sdiFrontLeftCorner", (True, False)), ("PARK_sdiFrontRightCorner", (False, True))):
+    for near, expected in ((None, (False, False)), ("PARK_sdiFrontLeftCorner", (False, False)), ("PARK_sdiFrontRightCorner", (False, False))):
       with self.subTest(near=near):
         CI = CarInterface(CP, structs.CarParamsSP())
         front = {f"PARK_sdiFront{s}": 500 for s in ("LeftCorner", "Left", "LeftCenter", "RightCenter", "Right", "RightCorner")}
