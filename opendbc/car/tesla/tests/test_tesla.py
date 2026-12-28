@@ -327,6 +327,77 @@ class TestBlindSpots(unittest.TestCase):
     for _ in range(3):
       self.assertEqual((False, False), self._step([], dt_ns=10_000_000))
 
+  def _drive(self, seconds, cm, v_ego=15., other=500):
+    """Drive with the left front corner sensor reading cm(t), the other side sensors `other`. Returns (blind spots, unavailable)."""
+    ret, unavailable = CarState(), False
+    side = {"PARK_sdiFrontRightCorner": other}
+    rear = {sig: other for sig in ("PARK_sdiRearLeftCorner", "PARK_sdiRearLeft", "PARK_sdiRearRightCorner", "PARK_sdiRearRight")}
+    for i in range(int(seconds * 25)):
+      self.t += self.FRAME_NS
+      frames = [self._frame("PARK_sdiFront", {"PARK_sdiFrontLeftCorner": cm(i / 25.), **side}), self._frame("PARK_sdiRear", rear)]
+      self.parser.update([(self.t, [(f[0], bytes(f[1]), f[2]) for f in frames])])
+      ret = CarState(vEgo=v_ego)
+      unavailable = self.ext.update_blind_spots(ret, self.parser)
+    return (ret.leftBlindspot, ret.rightBlindspot), unavailable
+
+  def test_stuck_sensor_stops_blocking(self):
+    # a corner covered in ice, the side's other sensors fine: no more false car, and the side still has working sensors
+    self.assertEqual(((True, False), False), self._drive(10., lambda t: 60))
+    self.assertEqual(((False, False), False), self._drive(25., lambda t: 60))
+    # it reads normally again: back at work at once
+    self.assertEqual(((True, False), False), self._drive(1., lambda t: 100 + 40 * (t % 1.)))
+
+  def test_car_alongside_is_not_stuck(self):
+    seen, unavailable = self._drive(60., lambda t: 150 + int(10 * math.sin(t)))
+    self.assertEqual(((True, False), False), (seen, unavailable))
+
+  def test_parked_beside_a_wall_is_not_stuck(self):
+    self.assertEqual(((True, False), False), self._drive(60., lambda t: 80, v_ego=0.))
+
+  def test_unavailable(self):
+    self.assertEqual(((False, False), False), self._drive(5., lambda t: 500))
+    self.assertEqual(((False, False), True), self._drive(5., lambda t: 511, other=511))  # all off
+    self.assertEqual(((False, False), False), self._drive(1., lambda t: 500))  # and back
+    for _ in range(100):  # gone silent for 4 s
+      self.t += self.FRAME_NS
+      self.parser.update([(self.t, [])])
+      unavailable = self.ext.update_blind_spots(CarState(), self.parser)
+    self.assertTrue(unavailable)
+
+  def test_car_without_sensors(self):
+    for i in range(100):
+      self.t += self.FRAME_NS
+      self.parser.update([(self.t, [])])
+      ret = CarState()
+      unavailable = self.ext.update_blind_spots(ret, self.parser)
+      self.assertEqual((False, False), (ret.leftBlindspot, ret.rightBlindspot))
+      self.assertEqual(i * self.FRAME_NS * 1e-9 > 3., unavailable)
+
+  def test_autopilot_computers_own_warning(self):
+    class Parser:
+      def __init__(self, age_s, **values):
+        self._last_update_nanos = 10_000_000_000
+        self.vl = {"AutopilotStatus": {"DAS_blindSpotRearLeft": 0, "DAS_blindSpotRearRight": 0, **values}}
+        self.ts_nanos = {"AutopilotStatus": {}}
+        for sig in ("DAS_blindSpotRearLeft", "DAS_blindSpotRearRight"):
+          self.ts_nanos["AutopilotStatus"].setdefault(sig, int((10. - age_s) * 1e9))
+
+    for value, age, expected in ((1, 0.1, True), (2, 0.9, True), (3, 0.1, False), (0, 0.1, False), (2, 1.5, False)):
+      with self.subTest(value=value, age=age):
+        self.setUp()
+        self._step()
+        ret = CarState()
+        self.ext.update_blind_spots(ret, self.parser, Parser(age, DAS_blindSpotRearRight=value))
+        self.assertEqual((False, expected), (ret.leftBlindspot, ret.rightBlindspot))
+    # its "no warning" never clears what the sensors see
+    self.setUp()
+    close = [self._frame("PARK_sdiFront", {"PARK_sdiFrontLeftCorner": 150}), self._frame("PARK_sdiRear")]
+    self._step(close)
+    self._step(close)
+    ret = CarState()
+    self.ext.update_blind_spots(ret, self.parser, Parser(0.1, DAS_blindSpotRearLeft=0))
+    self.assertTrue(ret.leftBlindspot)
+
 
 class TestHW1Autopark(unittest.TestCase):
   def _cs(self, candidate=CAR.TESLA_MODEL_S_HW1):

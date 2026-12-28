@@ -44,6 +44,17 @@ BSM_MIN_CM, BSM_MAX_CM = 20, 300  # below 20 is not a real reading, 300 covers a
 BSM_CONFIRM_FRAMES = 2  # new sensor frames in a row that must see something, so one bad echo does nothing
 BSM_HOLD_S = 1.5  # keep the flag a little, the corner sensors don't see the middle of the car
 BSM_MAX_AGE_S = 0.5  # older sensor frames count as nothing
+BSM_OFF_CM = 511
+# A sensor covered in mud, snow or ice keeps reading the same few cm. Beside real things the distance moves around, so one that
+# holds still this long on the move is stuck: it no longer blocks anything, and the blind spots count as unavailable.
+BSM_STUCK_CM = 3
+BSM_STUCK_S, BSM_STUCK_M = 20., 400.
+BSM_UNAVAILABLE_S = 3.  # s without one working sensor on a side
+# The AP1 computer's own blind spot warning (AutopilotStatus, about 2.4 Hz). It only ever adds a warning: its "no warning" and
+# its silence never clear what the parking sensors see.
+AP_BSM_SIGNALS = {"left": "DAS_blindSpotRearLeft", "right": "DAS_blindSpotRearRight"}
+AP_BSM_WARNINGS = (1, 2)  # WARNING_LEVEL_1, WARNING_LEVEL_2; 3 is SNA
+AP_BSM_MAX_AGE_S = 1.  # holds the flag between its frames
 
 
 class CarStateExt:
@@ -74,6 +85,10 @@ class CarStateExt:
     self.bsm_frame_ts = {side: 0 for side in BSM_SENSORS}
     self.bsm_close_frames = {side: 0 for side in BSM_SENSORS}
     self.bsm_seen_nanos = {side: 0 for side in BSM_SENSORS}
+    self.bsm_working_nanos = {side: 0 for side in BSM_SENSORS}  # last time a sensor on the side worked
+    self.bsm_start_nanos = 0
+    # per sensor: the reading it holds still at (cm), since when, m driven meanwhile, and its last frame's time
+    self.bsm_still = {sig: (0., 0, 0., 0) for sensors in BSM_SENSORS.values() for _, sig in sensors}
 
     # body readouts for display, and the screen's ride height request that Auto Height copies (HW1)
     self.body_info = BodyInfo()
@@ -82,7 +97,17 @@ class CarStateExt:
     self.height_screen_first_bytes: list[int] = []
     self.auto_height_status: tuple[bool, int, str] = (False, 0, "")  # set by the car controller
 
-  def update_blind_spot(self, side: str, cp_chassis: CANParser) -> bool:
+  def blind_spot_sensor_stuck(self, sig: str, cm: float, ts: int, v_ego: float) -> bool:
+    still_cm, since, meters, last_ts = self.bsm_still[sig]
+    if ts != last_ts:
+      if BSM_MIN_CM > cm or cm > BSM_MAX_CM or last_ts == 0 or abs(cm - still_cm) > BSM_STUCK_CM:
+        still_cm, since, meters = cm, ts, 0.
+      else:
+        meters += v_ego * (ts - last_ts) * 1e-9
+      self.bsm_still[sig] = (still_cm, since, meters, ts)
+    return meters >= BSM_STUCK_M and (ts - since) * 1e-9 >= BSM_STUCK_S
+
+  def update_blind_spot(self, side: str, cp_chassis: CANParser, v_ego: float = 0.) -> bool:
     now = cp_chassis._last_update_nanos
     frame_ts, close = 0, False
     for msg, sig in BSM_SENSORS[side]:
@@ -90,7 +115,12 @@ class CarStateExt:
       if ts == 0 or (now - ts) * 1e-9 > BSM_MAX_AGE_S:
         continue
       frame_ts = max(frame_ts, ts)
-      close = close or BSM_MIN_CM <= cp_chassis.vl[msg][sig] <= BSM_MAX_CM
+      cm = cp_chassis.vl[msg][sig]
+      if self.blind_spot_sensor_stuck(sig, cm, ts, v_ego):
+        continue
+      if cm != BSM_OFF_CM:
+        self.bsm_working_nanos[side] = now
+      close = close or BSM_MIN_CM <= cm <= BSM_MAX_CM
 
     if frame_ts == 0:  # no fresh sensor data, nothing is seen
       self.bsm_close_frames[side] = 0
@@ -103,9 +133,23 @@ class CarStateExt:
     seen = self.bsm_seen_nanos[side]
     return seen != 0 and (now - seen) * 1e-9 <= BSM_HOLD_S
 
-  def update_blind_spots(self, ret: structs.CarState, cp_chassis: CANParser) -> None:
-    ret.leftBlindspot = self.update_blind_spot("left", cp_chassis)
-    ret.rightBlindspot = self.update_blind_spot("right", cp_chassis)
+  @staticmethod
+  def ap_blind_spot(side: str, cp_ap_party: CANParser | None) -> bool:
+    if cp_ap_party is None:
+      return False
+    ts = cp_ap_party.ts_nanos["AutopilotStatus"][AP_BSM_SIGNALS[side]]
+    fresh = ts != 0 and (cp_ap_party._last_update_nanos - ts) * 1e-9 <= AP_BSM_MAX_AGE_S
+    return fresh and int(cp_ap_party.vl["AutopilotStatus"][AP_BSM_SIGNALS[side]]) in AP_BSM_WARNINGS
+
+  def update_blind_spots(self, ret: structs.CarState, cp_chassis: CANParser, cp_ap_party: CANParser | None = None) -> bool:
+    """Sets the blind spots. Returns whether a side has no working sensor, so no warning there does not mean clear."""
+    left, right = (self.update_blind_spot(side, cp_chassis, ret.vEgo) for side in ("left", "right"))
+    ret.leftBlindspot = left or self.ap_blind_spot("left", cp_ap_party)
+    ret.rightBlindspot = right or self.ap_blind_spot("right", cp_ap_party)
+
+    now = cp_chassis._last_update_nanos
+    self.bsm_start_nanos = self.bsm_start_nanos or now
+    return any((now - max(working, self.bsm_start_nanos)) * 1e-9 > BSM_UNAVAILABLE_S for working in self.bsm_working_nanos.values())
 
   def update_body(self, ret_sp: structs.CarStateSP, cp_chassis: CANParser, cp_pt: CANParser) -> None:
     self.body_info.update(ret_sp.body, cp_chassis, cp_pt)
@@ -214,7 +258,7 @@ class CarStateExt:
       self.update_car_gps(ret_sp, can_parsers[Bus.chassis])
       ret_sp.accFollowDistance = FOLLOW_DISTANCE.get(int(can_parsers[Bus.chassis].vl["STW_ACTN_RQ"]["DTR_Dist_Rq"]), 0)
     if self.CP.carFingerprint in BSM_CARS:
-      self.update_blind_spots(ret, can_parsers[Bus.chassis])
+      ret_sp.blindSpotUnavailable = self.update_blind_spots(ret, can_parsers[Bus.chassis], can_parsers[Bus.ap_party])
     if self.CP.carFingerprint in HW1_CARS:
       self.update_body(ret_sp, can_parsers[Bus.chassis], can_parsers[Bus.pt])
 

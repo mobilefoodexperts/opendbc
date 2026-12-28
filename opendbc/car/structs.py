@@ -172,6 +172,8 @@ class CarStateSP:
   carGpsBearing: float = auto_field()
   carGpsAccuracy: float = auto_field()
   accFollowDistance: int = auto_field()
+  # the blind spot sensors are missing, silent, off or stuck: no warning does not mean the side is clear
+  blindSpotUnavailable: bool = auto_field()
   body: 'CarStateSP.Body' = field(default_factory=lambda: CarStateSP.Body())
 
   @auto_dataclass
