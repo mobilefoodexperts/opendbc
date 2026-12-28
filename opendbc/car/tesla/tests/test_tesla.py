@@ -3,7 +3,7 @@ import re
 import unittest
 from types import SimpleNamespace
 
-from opendbc.car import gen_empty_fingerprint
+from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.can import CANPacker
 from opendbc.can.parser import CANParser
 from opendbc.car.structs import CarParams, CarParamsSP, CarState, CarStateSP as CarStateSP_
@@ -14,6 +14,7 @@ from opendbc.car.tesla.values import CAR, LEGACY_CARS, TeslaSafetyFlags
 from opendbc.sunnypilot.car.tesla.carstate_ext import CarStateExt
 from opendbc.sunnypilot.car.tesla.ap_status_relay import ApStatusRelay, ap_status_checksum
 from opendbc.sunnypilot.car.tesla.autopilot_off_relay import AUTOPILOT_OFF_SIGNALS, AutopilotOffRelay, das_status2_checksum
+from opendbc.sunnypilot.car.tesla.turn_signal import TEST, TurnSignalRelay, request_from_params
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP, TeslaSafetyFlagsSP
 from opendbc.sunnypilot.car.tesla.auto_height import AutoHeight, REQUEST_COPIES, heights_from_params
 from opendbc.sunnypilot.car.tesla.body_info import BodyInfo, country_code, picked_height
@@ -509,7 +510,7 @@ class TestHw1SpeedLimit(unittest.TestCase):
         self.assertEqual(0., self._limit(**kwargs))
 
   def test_ap_party_message_only_on_hw1(self):
-    hw1 = ["AutopilotStatus", "DAS_status2", "DAS_warningMatrix3"]
+    hw1 = ["AutopilotStatus", "DAS_bodyControls", "DAS_status2", "DAS_warningMatrix3"]
     for candidate, names in ((CAR.TESLA_MODEL_S_HW1, hw1), (CAR.TESLA_MODEL_X_HW1, hw1), (CAR.TESLA_MODEL_S_HW2, [])):
       messages = CarStateExt.get_ap_party_messages(CarInterface.get_non_essential_params(candidate))
       self.assertEqual(names, [name for name, _ in messages])
@@ -832,6 +833,71 @@ class TestAutoHeightController(unittest.TestCase):
     _, cs_sp = CI.update([(1_010_000_000, [])])
     self.assertTrue(cs_sp.body.autoHeightEnabled)
     self.assertEqual("Waiting for a shift", cs_sp.body.autoHeightResult)
+
+
+class TestTurnSignal(unittest.TestCase):
+  REAL = "ff04c01400005013"  # from the car's log
+
+  def setUp(self):
+    self.packer = CANPacker("tesla_can")
+    self.relay = TurnSignalRelay(self.packer)
+    self.ts = 0
+
+  def _cs(self, new=True, request=0, standstill=False, stock_lkas=False, autopark=False):
+    parser = CANParser("tesla_can", [("DAS_bodyControls", 2)], 2)
+    dat = bytearray.fromhex(self.REAL)
+    dat[1] |= request
+    parser.update([(1, [(0x3E9, bytes(dat), 2)])])
+    self.ts += new
+    return SimpleNamespace(body_controls=dict(parser.vl["DAS_bodyControls"]), body_controls_ts=self.ts, autopark=autopark,
+                           out=SimpleNamespace(standstill=standstill, stockLkas=stock_lkas))
+
+  def test_only_the_request_changes(self):
+    for direction, expected in ((1, "ff05c61400005000"), (2, "ff06c61400005000")):
+      (addr, dat, bus), = self.relay.update(self._cs(), direction, True)
+      self.assertEqual((0x3E9, 0), (addr, bus))
+      self.assertEqual(bytes.fromhex(expected)[:7], dat[:7])
+      self.assertEqual((sum(dat[:7]) + 0xEC) & 0xFF, dat[7])
+
+  def test_once_per_real_frame(self):
+    self.assertEqual(1, len(self.relay.update(self._cs(), 2, True)))
+    self.assertEqual(0, len(self.relay.update(self._cs(new=False), 2, True)))
+    self.assertEqual(1, len(self.relay.update(self._cs(), 2, True)))
+
+  def test_when_not(self):
+    for kwargs in ({"request": 1}, {"stock_lkas": True}, {"autopark": True}):
+      self.assertEqual([], self.relay.update(self._cs(**kwargs), 2, True))
+    self.assertEqual([], self.relay.update(self._cs(), 2, False))  # not steering
+    self.assertEqual([], self.relay.update(self._cs(), 0, True))
+    for request in (3, 10, 13, -1):
+      self.assertEqual([], self.relay.update(self._cs(standstill=True), request, True))
+
+  def test_parked_test_only_standing(self):
+    self.assertEqual(1, len(self.relay.update(self._cs(standstill=True), TEST + 1, False)))
+    self.assertEqual([], self.relay.update(self._cs(standstill=False), TEST + 1, True))
+
+  def test_not_forever(self):
+    self.assertEqual(50, sum(len(self.relay.update(self._cs(), 2, True)) for _ in range(80)))
+    self.relay.update(self._cs(), 0, True)
+    self.assertEqual(1, len(self.relay.update(self._cs(), 2, True)))
+
+  def test_request_from_params(self):
+    param = structs.CarControlSP.Param
+    self.assertEqual(2, request_from_params([param(key="Other", value=b"1"), param(key="TurnSignal", value=b"2")]))
+    self.assertEqual(0, request_from_params([param(key="TurnSignal", value=b"None")]))
+    self.assertEqual(0, request_from_params([]))
+
+  def test_only_with_the_flag(self):
+    for flags, expected in ((TeslaFlagsSP.MADS_STALK, False), (TeslaFlagsSP.MADS_STALK | TeslaFlagsSP.TURN_SIGNAL, True)):
+      CP = CarInterface.get_non_essential_params(CAR.TESLA_MODEL_X_HW1)
+      CP_SP = CarInterface.get_non_essential_params_sp(CP, CAR.TESLA_MODEL_X_HW1)
+      CP_SP.flags |= flags
+      CI = CarInterface(CP, CP_SP)
+      self.assertEqual(expected, CI.CC.turn_signal is not None)
+      CI.update([(1_000_000_000, [(0x3E9, bytes.fromhex(self.REAL), 2)])])
+      cc_sp = structs.CarControlSP(params=[structs.CarControlSP.Param(key="TurnSignal", value=b"12")])
+      sent = [m for m in CI.apply(structs.CarControl().as_reader(), cc_sp, 1_000_000_000)[1] if m[0] == 0x3E9]
+      self.assertEqual(expected and CI.CS.out.standstill, len(sent) == 1)
 
 
 class TestSteerHandover(unittest.TestCase):

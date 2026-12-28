@@ -1151,6 +1151,156 @@ class TestTeslaLegacyHW1ApStatus(unittest.TestCase):
       self.assertNotEqual(-1, self.safety.safety_fwd_hook(2, self.MSG))
 
 
+class TestTeslaLegacyHW1TurnSignal(unittest.TestCase):
+  # openpilot passes DAS_bodyControls on to the car with left or right in it, see sunnypilot/car/tesla/turn_signal.py
+  MSG = 0x3E9
+  LEFT, RIGHT, CANCEL = 1, 2, 3
+  REASON = 6
+
+  def _init_safety(self, param_sp=TeslaSafetyFlagsSP.MADS_STALK | TeslaSafetyFlagsSP.TURN_SIGNAL, hw=TeslaSafetyFlags.FLAG_HW1, long=True):
+    self.safety = libsafety_py.libsafety
+    self.safety.set_current_safety_param_sp(int(param_sp))
+    self.assertEqual(0, self.safety.set_safety_hooks(CarParams.SafetyModel.teslaLegacy, int(hw | (TeslaSafetyFlags.LONG_CONTROL if long else 0))))
+    self.safety.init_tests()
+
+  def setUp(self):
+    self._init_safety()
+    self.safety.set_controls_allowed(True)
+    self.counter = 0
+
+  def tearDown(self):
+    self.safety.set_current_safety_param_sp(0)
+
+  def _speed(self, kph):
+    for _ in range(6):
+      raw = round(kph * 100)
+      self.assertTrue(self.safety.safety_rx_hook(common.make_msg(0, 0x155, 8, bytes([0, 0, 0, 0, 0, raw >> 8, raw & 0xFF, 0]))))
+
+  def _sum(self, dat):
+    dat = bytearray(dat)
+    dat[7] = (sum(dat[:7]) + 0xE9 + 0x03) & 0xFF
+    return bytes(dat)
+
+  def _real(self, request=0):
+    """A frame from the car's log with the next counter: (frame, was it forwarded)."""
+    self.counter = (self.counter + 1) % 16
+    dat = bytearray.fromhex("ff04c01400005013")
+    dat[1] |= request
+    dat[6] = self.counter << 4
+    dat = self._sum(dat)
+    forwarded = self.safety.safety_fwd_hook(2, self.MSG) != -1
+    self.assertTrue(self.safety.safety_rx_hook(common.make_msg(2, self.MSG, 8, dat)))
+    return dat, forwarded
+
+  def _with(self, dat, request, reason=REASON):
+    dat = bytearray(dat)
+    dat[1] = (dat[1] & 0xFC) | request
+    dat[2] = (dat[2] & 0xF0) | reason
+    return self._sum(dat)
+
+  def _tx(self, dat, bus=0):
+    return self.safety.safety_tx_hook(common.make_msg(bus, self.MSG, 8, dat))
+
+  def test_real_checksum(self):
+    self.assertEqual(bytes.fromhex("ff04c01400005013"), self._sum(bytes.fromhex("ff04c01400005000")))
+
+  def test_left_and_right_replace_the_real_frame(self):
+    for request in (self.LEFT, self.RIGHT):
+      dat, _ = self._real()
+      self.assertTrue(self._tx(self._with(dat, request)))
+      dat, forwarded = self._real()
+      self.assertFalse(forwarded)
+      self.assertTrue(self._tx(self._with(dat, request)))
+      # the copies stop: at most one real frame goes missing
+      self.assertFalse(self._real()[1])
+      self.assertTrue(self._real()[1])
+
+  def test_only_steering_or_standing(self):
+    self.safety.set_controls_allowed(False)
+    self._speed(30)
+    self.assertFalse(self._tx(self._with(self._real()[0], self.RIGHT)))
+    self.safety.set_controls_allowed_lateral(True)
+    self.assertTrue(self._tx(self._with(self._real()[0], self.RIGHT)))
+    self.safety.set_controls_allowed_lateral(False)
+    self.assertFalse(self._tx(self._with(self._real()[0], self.RIGHT)))
+    self._speed(0)
+    self.assertTrue(self._tx(self._with(self._real()[0], self.RIGHT)))
+
+  def test_nothing_else_may_change(self):
+    dat, _ = self._real()
+    good = self._with(dat, self.RIGHT)
+    for byte in range(7):
+      for bit in range(8):
+        changed = bytearray(good)
+        changed[byte] ^= 1 << bit
+        ok = byte == 1 and changed[1] & 3 in (self.LEFT, self.RIGHT) and bit < 2
+        self.assertEqual(ok, self._tx(self._sum(changed)), (byte, bit))
+    self.assertFalse(self._tx(good[:7] + bytes([good[7] ^ 1])))
+    self.assertFalse(self._tx(dat))  # an exact copy has no use
+    self.assertFalse(self._tx(self._with(dat, self.CANCEL)))
+    self.assertFalse(self._tx(self._with(dat, 0)))
+    self.assertTrue(self._tx(good))
+
+  def test_latest_two_real_frames(self):
+    self._init_safety()
+    self.safety.set_controls_allowed(True)
+    self.assertFalse(self._tx(self._with(bytes.fromhex("ff04c01400005013"), self.RIGHT)))  # nothing seen yet
+    old, prev, latest = (self._real()[0] for _ in range(3))
+    self.assertFalse(self._tx(self._with(old, self.RIGHT)))
+    self.assertTrue(self._tx(self._with(prev, self.RIGHT)))
+    self.assertTrue(self._tx(self._with(latest, self.RIGHT)))
+
+  def test_the_ecus_own_request_wins(self):
+    for request in (self.LEFT, self.RIGHT, self.CANCEL):
+      self._init_safety()
+      self.safety.set_controls_allowed(True)
+      dat, _ = self._real(request)
+      for wanted in (self.LEFT, self.RIGHT):
+        self.assertFalse(self._tx(self._with(dat, wanted)))
+
+  def test_not_forever(self):
+    sent = 0
+    for _ in range(200):
+      if self._tx(self._with(self._real()[0], self.RIGHT)):
+        sent += 1
+      else:
+        break
+    self.assertEqual(60, sent)
+    self._real()
+    self._real()  # a pause: real frames went through
+    self.assertTrue(self._tx(self._with(self._real()[0], self.RIGHT)))
+
+  def test_not_while_the_ecu_parks(self):
+    self.safety.set_controls_allowed(False)
+    self._speed(0)
+    self.safety.safety_rx_hook(common.make_msg(2, MSG_DAS_steeringControl, 4, bytes([0x40, 0, 1 << 6, 0])))
+    self.assertFalse(self._tx(self._with(self._real()[0], self.RIGHT)))
+
+  def test_only_to_the_car(self):
+    dat = self._with(self._real()[0], self.RIGHT)
+    for bus in (1, 2):
+      self.assertFalse(self._tx(dat, bus))
+
+  def test_off_without_the_flag(self):
+    for param_sp, hw in ((TeslaSafetyFlagsSP.MADS_STALK, TeslaSafetyFlags.FLAG_HW1), (TeslaSafetyFlagsSP.TURN_SIGNAL, TeslaSafetyFlags.FLAG_HW1),
+                         (TeslaSafetyFlagsSP.MADS_STALK | TeslaSafetyFlagsSP.TURN_SIGNAL, TeslaSafetyFlags.FLAG_HW2),
+                         (TeslaSafetyFlagsSP.MADS_STALK | TeslaSafetyFlagsSP.TURN_SIGNAL, TeslaSafetyFlags.FLAG_HW3)):
+      for long in (True, False):
+        self._init_safety(param_sp, hw, long)
+        self.safety.set_controls_allowed(True)
+        for _ in range(3):
+          dat, forwarded = self._real()
+          self.assertTrue(forwarded)
+          self.assertFalse(self._tx(self._with(dat, self.RIGHT)))
+
+  def test_stock_longitudinal_and_auto_height(self):
+    for extra in (0, TeslaSafetyFlagsSP.AUTO_HEIGHT):
+      for long in (True, False):
+        self._init_safety(TeslaSafetyFlagsSP.MADS_STALK | TeslaSafetyFlagsSP.TURN_SIGNAL | extra, long=long)
+        self.safety.set_controls_allowed(True)
+        self.assertTrue(self._tx(self._with(self._real()[0], self.LEFT)))
+
+
 class TestTeslaLegacyHW1SetSpeedFollow(unittest.TestCase):
   REAL = [bytes.fromhex(h) for h in ("40850400000002b8", "4085040000001275", "408504000000223f", "40850400000032f2")]
   UP_5, DN_5, UP_1, DN_1 = 4, 8, 16, 32

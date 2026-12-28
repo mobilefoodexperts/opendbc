@@ -122,6 +122,7 @@ def setup_interfaces(CI, CP: structs.CarParams, CP_SP: structs.CarParamsSP,
   _initialize_tesla_mads_screen_button(CP, CP_SP, params_dict)
   _initialize_tesla_set_speed_follow(CP, CP_SP, params_dict)
   _initialize_tesla_auto_height(CP, CP_SP, params_dict)
+  _initialize_tesla_turn_signal(CP, CP_SP, params_dict)
   _initialize_radar_tracks(CP, CP_SP, can_recv, can_send)
   _initialize_stop_and_go(CP, CP_SP, params_dict)
   _initialize_toyota(CP, CP_SP, params_dict)
@@ -179,6 +180,14 @@ def _initialize_tesla_auto_height(CP: structs.CarParams, CP_SP: structs.CarParam
     if int(params_dict.get("TeslaAutoHeight", 0)) == 1:
       CP_SP.flags |= TeslaFlagsSP.AUTO_HEIGHT.value
       CP_SP.safetyParam |= TeslaSafetyFlagsSP.AUTO_HEIGHT
+
+
+def _initialize_tesla_turn_signal(CP: structs.CarParams, CP_SP: structs.CarParamsSP, params_dict: dict[str, str]) -> None:
+  # HW1 only, experimental: see sunnypilot/car/tesla/turn_signal.py
+  if CP.brand == 'tesla' and CP_SP.flags & TeslaFlagsSP.MADS_STALK:
+    if int(params_dict.get("TeslaTurnSignal", 0)) == 1:
+      CP_SP.flags |= TeslaFlagsSP.TURN_SIGNAL.value
+      CP_SP.safetyParam |= TeslaSafetyFlagsSP.TURN_SIGNAL
 
 
 def _initialize_radar_tracks(CP: structs.CarParams, CP_SP: structs.CarParamsSP,
