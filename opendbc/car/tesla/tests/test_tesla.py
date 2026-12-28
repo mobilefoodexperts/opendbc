@@ -888,6 +888,17 @@ class TestTurnSignal(unittest.TestCase):
     self.assertEqual(0, request_from_params([param(key="TurnSignal", value=b"None")]))
     self.assertEqual(0, request_from_params([]))
 
+  def test_own_blinking_is_not_the_driver(self):
+    for flags, expected in ((TeslaFlagsSP.MADS_STALK, True), (TeslaFlagsSP.MADS_STALK | TeslaFlagsSP.TURN_SIGNAL, False)):
+      CP = CarInterface.get_non_essential_params(CAR.TESLA_MODEL_S_HW1)
+      CP_SP = CarInterface.get_non_essential_params_sp(CP, CAR.TESLA_MODEL_S_HW1)
+      CP_SP.flags |= flags
+      CI = CarInterface(CP, CP_SP)
+      lamp = self.packer.make_can_msg("GTW_carState", 0, {"BC_indicatorRStatus": 1})
+      for i in range(3):
+        CI.update([(1_000_000_000 + i * 10_000_000, [lamp, self.packer.make_can_msg("STW_ACTN_RQ", 0, {"TurnIndLvr_Stat": 0})])])
+      self.assertEqual(expected, CI.CS.out.rightBlinker)
+
   def test_only_with_the_flag(self):
     for flags, expected in ((TeslaFlagsSP.MADS_STALK, False), (TeslaFlagsSP.MADS_STALK | TeslaFlagsSP.TURN_SIGNAL, True)):
       CP = CarInterface.get_non_essential_params(CAR.TESLA_MODEL_X_HW1)

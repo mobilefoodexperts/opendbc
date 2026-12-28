@@ -141,7 +141,7 @@ static bool tesla_legacy_height_copy_ok(const CANPacket_t *msg) {
 // Turn signal (HW1, experimental): the AP1 ECU's DAS_bodyControls (0x3E9) also carries a request for the turn signal, which
 // it leaves at none. openpilot may pass the message on with left or right in it. What gets through: a copy of one of the
 // last two real frames that asked for no turn signal, with only the request, its reason and the checksum changed, while
-// openpilot steers or the car stands still, and for at most half a minute without a pause.
+// openpilot steers or the car stands still, one per real frame, and for at most half a minute without a pause.
 #define TESLA_LEGACY_TURN_REASON 6U     // DAS_ACTIVE_COMMANDED_LANE_CHANGE
 #define TESLA_LEGACY_TURN_MAX_COPIES 60U  // the ECU sends at 2Hz
 
@@ -167,7 +167,7 @@ static bool tesla_legacy_turn_copy_ok(const CANPacket_t *msg) {
 
   const bool steering = safety.controls_allowed || safety.controls_allowed_lateral;
   const bool standstill = safety.vehicle_speed.max <= 100;  // 0.1 m/s
-  return safety_setup.tesla_legacy_turn_signal && (msg->bus == 0U) && request_ok && same && (msg->data[7] == sum) &&
+  return safety_setup.tesla_legacy_turn_signal && safety.tesla_legacy_turn_token && (msg->bus == 0U) && request_ok && same && (msg->data[7] == sum) &&
          (steering || standstill) && !safety.tesla_legacy_stock_autopark && !safety.tesla_legacy_stock_lkas &&
          (safety.tesla_legacy_turn_copies < TESLA_LEGACY_TURN_MAX_COPIES);
 }
@@ -180,6 +180,7 @@ static void tesla_legacy_rx_hook(const CANPacket_t *msg) {
       safety.tesla_legacy_body_last[1][i] = safety.tesla_legacy_body_last[0][i];
       safety.tesla_legacy_body_last[0][i] = msg->data[i];
     }
+    safety.tesla_legacy_turn_token = true;
     if (safety.tesla_legacy_body_seen < 2U) {
       safety.tesla_legacy_body_seen++;
     }
@@ -520,6 +521,7 @@ static bool tesla_legacy_tx_hook(const CANPacket_t *msg) {
   if (tx && (msg->addr == 0x3E9U)) {
     safety.tesla_legacy_turn_copy_frames = 1U;
     safety.tesla_legacy_turn_copies++;
+    safety.tesla_legacy_turn_token = false;
   }
 
   // Once openpilot is sending DAS_control, the stock one can be blocked without a gap (see the fwd hook)
@@ -626,6 +628,7 @@ static safety_config tesla_legacy_init(uint16_t param) {
   safety.tesla_legacy_body_seen = 0U;
   safety.tesla_legacy_turn_copy_frames = 0U;
   safety.tesla_legacy_turn_copies = 0U;
+  safety.tesla_legacy_turn_token = false;
   safety.tesla_legacy_height_screen_count = 0U;
   safety.tesla_legacy_height_budget = 0U;
   safety.tesla_legacy_gear = 0U;
@@ -686,7 +689,6 @@ static safety_config tesla_legacy_init(uint16_t param) {
     {.msg = {{0x399, 2, 8, 2U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},   // AutopilotStatus
     {.msg = {{0x389, 2, 8, 2U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},   // DAS_status2
     {.msg = {{0x349, 2, 8, 1U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},   // DAS_warningMatrix3
-    {.msg = {{0x3E9, 2, 8, 2U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},   // DAS_bodyControls
   };
 
   // The stalk is only a MADS input, so don't let a missing STW_ACTN_RQ block engaging
@@ -719,9 +721,9 @@ static safety_config tesla_legacy_init(uint16_t param) {
     {.msg = {{0x399, 2, 8, 2U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},   // AutopilotStatus
     {.msg = {{0x389, 2, 8, 2U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},   // DAS_status2
     {.msg = {{0x349, 2, 8, 1U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},   // DAS_warningMatrix3
-    {.msg = {{0x3E9, 2, 8, 2U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},   // DAS_bodyControls
     {.msg = {{0x118, 0, 6, 100U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true}, { 0 }, { 0 }}},  // DI_torque2
     {.msg = {{0x308, 0, 8, 1U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},   // UI_rideHeightRequest
+    {.msg = {{0x3E9, 2, 8, 2U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true, .ignore_frequency_check = true}, { 0 }, { 0 }}},   // DAS_bodyControls
   };
 
   static RxCheck tesla_legacy_hw2_rx_checks[] = {
@@ -752,22 +754,22 @@ static safety_config tesla_legacy_init(uint16_t param) {
 
   if (safety_setup.tesla_legacy_hw1) {
     safety_setup.tesla_legacy_di_torque1_msg = 0x108U;
-    if (safety_setup.tesla_legacy_auto_height && safety_setup.tesla_legacy_hw1_stock_long) {
-      return BUILD_SAFETY_CFG(tesla_legacy_hw1_auto_height_rx_checks, TESLA_TX_LEGACY_HW1_STOCK_LONG_MSGS);
-    }
+    safety_config cfg;
     if (safety_setup.tesla_legacy_auto_height) {
-      return BUILD_SAFETY_CFG(tesla_legacy_hw1_auto_height_rx_checks, TESLA_TX_LEGACY_HW1_MSGS);
+      cfg = safety_setup.tesla_legacy_hw1_stock_long ? BUILD_SAFETY_CFG(tesla_legacy_hw1_auto_height_rx_checks, TESLA_TX_LEGACY_HW1_STOCK_LONG_MSGS) :
+                                                       BUILD_SAFETY_CFG(tesla_legacy_hw1_auto_height_rx_checks, TESLA_TX_LEGACY_HW1_MSGS);
+    } else if (safety_setup.tesla_legacy_mads_stalk) {
+      cfg = safety_setup.tesla_legacy_hw1_stock_long ? BUILD_SAFETY_CFG(tesla_legacy_hw1_mads_stalk_rx_checks, TESLA_TX_LEGACY_HW1_STOCK_LONG_MSGS) :
+                                                       BUILD_SAFETY_CFG(tesla_legacy_hw1_mads_stalk_rx_checks, TESLA_TX_LEGACY_HW1_MSGS);
+    } else {
+      cfg = safety_setup.tesla_legacy_hw1_stock_long ? BUILD_SAFETY_CFG(tesla_legacy_hw1_rx_checks, TESLA_TX_LEGACY_HW1_STOCK_LONG_MSGS) :
+                                                       BUILD_SAFETY_CFG(tesla_legacy_hw1_rx_checks, TESLA_TX_LEGACY_HW1_MSGS);
     }
-    if (safety_setup.tesla_legacy_mads_stalk && safety_setup.tesla_legacy_hw1_stock_long) {
-      return BUILD_SAFETY_CFG(tesla_legacy_hw1_mads_stalk_rx_checks, TESLA_TX_LEGACY_HW1_STOCK_LONG_MSGS);
+    // DAS_bodyControls is last in both lists: without the turn signal feature a car that doesn't send it must not notice
+    if (safety_setup.tesla_legacy_mads_stalk && !safety_setup.tesla_legacy_turn_signal) {
+      cfg.rx_checks_len--;
     }
-    if (safety_setup.tesla_legacy_mads_stalk) {
-      return BUILD_SAFETY_CFG(tesla_legacy_hw1_mads_stalk_rx_checks, TESLA_TX_LEGACY_HW1_MSGS);
-    }
-    if (safety_setup.tesla_legacy_hw1_stock_long) {
-      return BUILD_SAFETY_CFG(tesla_legacy_hw1_rx_checks, TESLA_TX_LEGACY_HW1_STOCK_LONG_MSGS);
-    }
-    return BUILD_SAFETY_CFG(tesla_legacy_hw1_rx_checks, TESLA_TX_LEGACY_HW1_MSGS);
+    return cfg;
   }
 
   // Default case: HW2

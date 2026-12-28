@@ -381,6 +381,7 @@ typedef struct {
   uint8_t tesla_legacy_body_seen;
   uint8_t tesla_legacy_turn_copy_frames;   // real frames left before the real one is forwarded again
   uint8_t tesla_legacy_turn_copies;        // sent without a pause
+  bool tesla_legacy_turn_token;            // a real frame arrived and hasn't been copied yet
   uint8_t tesla_legacy_gear;                    // DI_torque2 DI_gear: 1 P, 2 R, 3 N, 4 D
 
   bool volkswagen_set_button_prev;

@@ -1227,14 +1227,18 @@ class TestTeslaLegacyHW1TurnSignal(unittest.TestCase):
     self.assertTrue(self._tx(self._with(self._real()[0], self.RIGHT)))
 
   def test_nothing_else_may_change(self):
-    dat, _ = self._real()
-    good = self._with(dat, self.RIGHT)
     for byte in range(7):
       for bit in range(8):
+        self._init_safety()  # no earlier frames, and not the limit of copies here
+        self.safety.set_controls_allowed(True)
+        dat, _ = self._real()
+        good = self._with(dat, self.RIGHT)
         changed = bytearray(good)
         changed[byte] ^= 1 << bit
         ok = byte == 1 and changed[1] & 3 in (self.LEFT, self.RIGHT) and bit < 2
         self.assertEqual(ok, self._tx(self._sum(changed)), (byte, bit))
+    dat, _ = self._real()
+    good = self._with(dat, self.RIGHT)
     self.assertFalse(self._tx(good[:7] + bytes([good[7] ^ 1])))
     self.assertFalse(self._tx(dat))  # an exact copy has no use
     self.assertFalse(self._tx(self._with(dat, self.CANCEL)))
@@ -1248,7 +1252,20 @@ class TestTeslaLegacyHW1TurnSignal(unittest.TestCase):
     old, prev, latest = (self._real()[0] for _ in range(3))
     self.assertFalse(self._tx(self._with(old, self.RIGHT)))
     self.assertTrue(self._tx(self._with(prev, self.RIGHT)))
-    self.assertTrue(self._tx(self._with(latest, self.RIGHT)))
+    self.assertFalse(self._tx(self._with(latest, self.RIGHT)))  # one per real frame
+    self.assertTrue(self._tx(self._with(self._real()[0], self.RIGHT)))
+
+  def test_a_silent_ecu_only_matters_with_the_flag(self):
+    for param_sp, needed in ((TeslaSafetyFlagsSP.MADS_STALK, False), (TeslaSafetyFlagsSP.MADS_STALK | TeslaSafetyFlagsSP.AUTO_HEIGHT, False),
+                             (0, False), (TeslaSafetyFlagsSP.MADS_STALK | TeslaSafetyFlagsSP.TURN_SIGNAL, True)):
+      for long in (True, False):
+        self._init_safety(param_sp, long=long)
+        dat = self._sum(bytes.fromhex("ff04c01400005013"))
+        copies = 0
+        self.safety.set_controls_allowed(True)
+        self.safety.safety_rx_hook(common.make_msg(2, self.MSG, 8, dat))
+        copies += self._tx(self._with(dat, self.RIGHT))
+        self.assertEqual(int(needed), copies)
 
   def test_the_ecus_own_request_wins(self):
     for request in (self.LEFT, self.RIGHT, self.CANCEL):
