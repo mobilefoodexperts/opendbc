@@ -74,7 +74,7 @@
 
 #define MAX_ADDR_CHECK_MSGS 3U
 // max number of RX checks in a safety config; their dynamic state is shared by all safety modes
-#define MAX_RX_CHECKS 13U
+#define MAX_RX_CHECKS 14U
 #define MAX_SAMPLE_VALS 6
 // used to represent floating point vehicle speed in a sample_t
 #define VEHICLE_SPEED_FACTOR 1000.0f
@@ -377,6 +377,11 @@ typedef struct {
   uint8_t tesla_legacy_height_screen[2][8];  // HW1 Auto Height: the two latest real height requests from the screen
   uint8_t tesla_legacy_height_screen_count;
   uint8_t tesla_legacy_height_budget;      // requests left until the next real frame
+  uint8_t tesla_legacy_body_last[2][8];    // HW1 turn signal: the two latest real DAS_bodyControls
+  uint8_t tesla_legacy_body_seen;
+  uint8_t tesla_legacy_turn_copy_frames;   // real frames left before the real one is forwarded again
+  uint8_t tesla_legacy_turn_copies;        // sent without a pause
+  bool tesla_legacy_turn_token;            // a real frame arrived and hasn't been copied yet
   uint8_t tesla_legacy_gear;                    // DI_torque2 DI_gear: 1 P, 2 R, 3 N, 4 D
 
   bool volkswagen_set_button_prev;
@@ -442,6 +447,7 @@ typedef struct {
   bool tesla_legacy_mads_stalk;
   bool tesla_legacy_set_speed_follow;
   bool tesla_legacy_auto_height;
+  bool tesla_legacy_turn_signal;
   uint32_t tesla_legacy_chassis_bus;
   uint32_t tesla_legacy_das_control_msg;
   uint32_t tesla_legacy_di_torque1_msg;

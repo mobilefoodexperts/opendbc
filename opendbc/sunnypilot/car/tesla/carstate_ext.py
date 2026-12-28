@@ -65,6 +65,8 @@ class CarStateExt:
     self.stw_actn_rq_ts = 0
     self.ap_status: dict[str, float] = {}
     self.ap_status_ts = 0
+    self.body_controls: dict[str, float] = {}
+    self.body_controls_ts = 0
     self.autopilot_off_msgs: dict[str, tuple[dict[str, float], int]] = {name: ({}, 0) for name in AUTOPILOT_OFF_SIGNALS}
     self.speed_units: str | None = None
     self.stalk_up_prev = False
@@ -233,6 +235,9 @@ class CarStateExt:
       # the latest real AutopilotStatus, passed on to the car (ap_status_relay.py)
       self.ap_status = copy.copy(cp_ap_party.vl["AutopilotStatus"])
       self.ap_status_ts = cp_ap_party.ts_nanos["AutopilotStatus"]["DAS_statusCounter"]
+      # and its DAS_bodyControls, which asks for the turn signal (turn_signal.py)
+      self.body_controls = copy.copy(cp_ap_party.vl["DAS_bodyControls"])
+      self.body_controls_ts = cp_ap_party.ts_nanos["DAS_bodyControls"]["DAS_bodyControlsCounter"]
       # same for the messages that say Autopilot is off (autopilot_off_relay.py)
       self.autopilot_off_msgs = {name: (copy.copy(cp_ap_party.vl[name]), cp_ap_party.ts_nanos[name][signal])
                                  for name, signal in AUTOPILOT_OFF_SIGNALS.items()}
@@ -266,7 +271,7 @@ class CarStateExt:
   @staticmethod
   def get_ap_party_messages(CP: structs.CarParams) -> list[tuple[str, float]]:
     # no alive check: only drives speed limit and cluster features, and must never cause a CAN error
-    return [(name, math.nan) for name in ("AutopilotStatus", *AUTOPILOT_OFF_SIGNALS)] if CP.carFingerprint in HW1_CARS else []
+    return [(name, math.nan) for name in ("AutopilotStatus", "DAS_bodyControls", *AUTOPILOT_OFF_SIGNALS)] if CP.carFingerprint in HW1_CARS else []
 
   @staticmethod
   def get_chassis_messages(CP: structs.CarParams) -> list[tuple[str, float]]:

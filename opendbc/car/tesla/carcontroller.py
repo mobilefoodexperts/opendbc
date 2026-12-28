@@ -13,6 +13,7 @@ from opendbc.sunnypilot.car.tesla.ap_status_relay import ApStatusRelay
 from opendbc.sunnypilot.car.tesla.autopilot_off_relay import AutopilotOffRelay
 from opendbc.sunnypilot.car.tesla.auto_height import AutoHeight, heights_from_params
 from opendbc.sunnypilot.car.tesla.steer_handover import SteerHandover
+from opendbc.sunnypilot.car.tesla.turn_signal import TurnSignalRelay, request_from_params
 from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
 
 
@@ -59,6 +60,7 @@ class CarController(CarControllerBase, CoopSteeringCarController):
       if CP_SP.flags & TeslaFlagsSP.COOP_STEERING:
         self.steer_handover = SteerHandover()
 
+    self.turn_signal = TurnSignalRelay(CANPacker(dbc_names[Bus.party])) if CP_SP.flags & TeslaFlagsSP.TURN_SIGNAL else None
     self.auto_height = AutoHeight() if CP_SP.flags & TeslaFlagsSP.AUTO_HEIGHT else None
 
   def update(self, CC, CC_SP, CS, now_nanos):
@@ -130,6 +132,10 @@ class CarController(CarControllerBase, CoopSteeringCarController):
     # No "Autopilot is disabled" on the cluster for a double stalk pull (HW1)
     if self.autopilot_off_relay is not None:
       can_sends.extend(self.autopilot_off_relay.update(CS, CC.enabled or CC.latActive))
+
+    # The turn signal (HW1, experimental)
+    if self.turn_signal is not None:
+      can_sends.extend(self.turn_signal.update(CS, request_from_params(CC_SP.params), lat_active))
 
     # The air suspension's height on the shifts into Park and Drive (HW1)
     if self.auto_height is not None:

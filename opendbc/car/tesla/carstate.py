@@ -6,6 +6,7 @@ from opendbc.car.interfaces import CarStateBase
 from opendbc.car.tesla.values import DBC, CANBUS, GEAR_MAP, STEER_THRESHOLD, TeslaFlags, TeslaLegacyParams, CAR, LEGACY_CARS
 
 from opendbc.sunnypilot.car.tesla.carstate_ext import CarStateExt
+from opendbc.sunnypilot.car.tesla.values import TeslaFlagsSP
 
 ButtonType = structs.CarState.ButtonEvent.Type
 
@@ -40,6 +41,7 @@ class CarState(CarStateBase, CarStateExt):
     self.autopark_prev = False
     self.cruise_enabled_prev = False
 
+    self.turn_signal_by_comma = bool(CP_SP.flags & TeslaFlagsSP.TURN_SIGNAL)
     self.hands_on_level = 0
     self.das_control = None
 
@@ -225,7 +227,8 @@ class CarState(CarStateBase, CarStateExt):
     ret.doorOpen = any((self.can_defines["GTW_carState"][door].get(int(cp_chassis.vl["GTW_carState"][door]), "OPEN") == "OPEN") for door in DOORS)
 
     # Blinkers
-    if self.CP.carFingerprint == CAR.TESLA_MODEL_X_HW1:
+    # the comma's own blinking (turn_signal.py) must not read as the driver's: then the lever counts on every HW1 car
+    if self.CP.carFingerprint == CAR.TESLA_MODEL_X_HW1 or self.turn_signal_by_comma:
       ret.leftBlinker = cp_chassis.vl["STW_ACTN_RQ"]["TurnIndLvr_Stat"] == 1
       ret.rightBlinker = cp_chassis.vl["STW_ACTN_RQ"]["TurnIndLvr_Stat"] == 2
     else:

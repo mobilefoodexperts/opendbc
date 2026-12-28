@@ -850,6 +850,7 @@ BO_ 1001 DAS_bodyControls: 8 XXX
  SG_ DAS_highLowBeamDecision : 10|2@1+ (1,0) [0|3] "" XXX
  SG_ DAS_highLowBeamOffReason : 12|3@1+ (1,0) [0|4] "" XXX
  SG_ DAS_turnIndicatorRequestReason : 16|4@1+ (1,0) [0|15] "" XXX
+ SG_ DAS_bodyControlsRest : 20|32@1+ (1,0) [0|4294967295] "" XXX
  SG_ DAS_bodyControlsCounter : 52|4@1+ (1,0) [0|15] "" XXX
  SG_ DAS_bodyControlsChecksum : 56|8@1+ (1,0) [0|255] "" XXX
 
